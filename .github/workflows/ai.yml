@@ -1,0 +1,85 @@
+
+name: Download and Save SD Turbo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  save-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -U huggingface_hub
+
+      - name: Download SD Turbo
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+
+          snapshot_download(
+              repo_id="stabilityai/sd-turbo",
+              local_dir="sd-turbo",
+              ignore_patterns=[
+                  "*.md",
+                  "*.txt",
+                  "*.onnx",
+                  "*.msgpack"
+              ]
+          )
+          PY
+
+      - name: Show downloaded files
+        run: |
+          du -sh sd-turbo
+          find sd-turbo -type f -printf '%p %s bytes\n'
+
+      - name: Create model archive
+        run: |
+          tar -cf sd-turbo.tar sd-turbo
+          ls -lh sd-turbo.tar
+
+      - name: Split model archive
+        run: |
+          split -b 1900M -d -a 2 \
+            sd-turbo.tar \
+            sd-turbo.tar.part-
+
+          ls -lh sd-turbo.tar.part-*
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="sd-turbo-v1"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              sd-turbo.tar.part-* \
+              --clobber
+          else
+            gh release create "$TAG" \
+              sd-turbo.tar.part-* \
+              --title "SD Turbo Image Generation Model" \
+              --notes "Stability AI SD-Turbo Diffusers model archive."
+          fi
+
+      - name: Verify release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view sd-turbo-v1
